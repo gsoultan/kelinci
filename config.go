@@ -14,6 +14,14 @@ func (c *Config) GetUri() string {
 	return fmt.Sprintf("amqp://%s:%s@%s/%s", c.UserName, c.Password, c.Host, c.VHost)
 }
 
+// SafeUri is GetUri with the password redacted, for logs and error messages.
+//
+// GetUri embeds the broker password, and it was interpolated straight into the
+// dial error — so a connection failure wrote the credentials to the log.
+func (c *Config) SafeUri() string {
+	return fmt.Sprintf("amqp://%s:***@%s/%s", c.UserName, c.Host, c.VHost)
+}
+
 // ConfigBuilder Builder Object for Config
 type ConfigBuilder struct {
 	host     string
@@ -33,6 +41,7 @@ func NewConfigBuilder() *ConfigBuilder {
 func (c *ConfigBuilder) Build() *Config {
 	o := new(Config)
 	o.Host = c.host
+	o.Port = c.port
 	o.Password = c.password
 	o.UserName = c.userName
 	o.VHost = c.vHost

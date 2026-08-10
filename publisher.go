@@ -2,6 +2,7 @@ package kelinci
 
 import (
 	"context"
+	"fmt"
 	"github.com/rabbitmq/amqp091-go"
 )
 
@@ -79,8 +80,14 @@ func (p *publisher) SetMessage(message amqp091.Publishing) {
 }
 
 func (p *publisher) Publish(ctx context.Context, exchange string, key string, msg amqp091.Publishing) (err error) {
-	if err := <-p.connection.err; err != nil {
-		p.connection.Reconnect()
+	// Redial only when the connection is actually down. This previously read
+	// from the connection's error channel, which receives only on close — so
+	// every publish blocked until the connection dropped, and worked at all
+	// only because Close had closed the channel.
+	if !p.connection.IsConnected() {
+		if err := p.connection.Reconnect(); err != nil {
+			return fmt.Errorf("kelinci: reconnect before publish: %w", err)
+		}
 	}
 
 	p.exchange = exchange
