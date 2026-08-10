@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: unit (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two modules on purpose: the root depends only on amqp091-go, and the
+        # native stream client's dependency tree stays out of it.
+        module: [".", "stream"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+
+      - name: Verify formatting
+        working-directory: ${{ matrix.module }}
+        run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+
+      - name: Build
+        working-directory: ${{ matrix.module }}
+        run: go build ./...
+
+      - name: Vet
+        working-directory: ${{ matrix.module }}
+        run: go vet ./... && go vet -tags integration ./...
+
+      - name: Test
+        working-directory: ${{ matrix.module }}
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [".", "stream"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.1.6
+          working-directory: ${{ matrix.module }}
+
+  integration:
+    name: integration
+    runs-on: ubuntu-latest
+    services:
+      rabbitmq:
+        image: rabbitmq:4-management
+        ports:
+          - 5672:5672
+          - 5552:5552
+          - 15672:15672
+        options: >-
+          --name rabbitmq
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+
+      # The stream protocol listener only exists once the plugin is on. The
+      # port is already published, so enabling it here is enough.
+      - name: Enable the stream plugin
+        run: |
+          docker exec rabbitmq rabbitmq-plugins enable rabbitmq_stream
+          for i in $(seq 1 30); do
+            if docker exec rabbitmq rabbitmq-diagnostics -q listeners | grep -q 5552; then
+              echo "stream listener is up"; exit 0
+            fi
+            sleep 2
+          done
+          echo "stream listener never came up"; docker logs rabbitmq; exit 1
+
+      - name: Integration tests (AMQP)
+        env:
+          KELINCI_TEST_HOST: localhost
+        run: go test -tags integration -race -count=1 -timeout 15m ./...
+
+      - name: Integration tests (native stream protocol)
+        working-directory: stream
+        env:
+          KELINCI_TEST_HOST: localhost
+        run: go test -tags integration -race -count=1 -timeout 15m ./...
