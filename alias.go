@@ -1,3 +1,6 @@
+// Copyright 2022-2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
 // Package kelinci is a RabbitMQ client that reconnects, re-declares its
 // topology, waits for the broker to confirm what it publishes, and stops when
 // told to.

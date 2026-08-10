@@ -1,3 +1,6 @@
+// Copyright 2022-2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
 // Package stream speaks RabbitMQ's native stream protocol.
 //
 // It is an alternative to consuming a stream over AMQP 0.9.1, which the root

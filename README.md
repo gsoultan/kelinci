@@ -1,5 +1,10 @@
 # kelinci
 
+[![CI](https://github.com/gsoultan/kelinci/actions/workflows/ci.yml/badge.svg)](https://github.com/gsoultan/kelinci/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/gsoultan/kelinci.svg)](https://pkg.go.dev/github.com/gsoultan/kelinci)
+[![Go Report Card](https://goreportcard.com/badge/github.com/gsoultan/kelinci)](https://goreportcard.com/report/github.com/gsoultan/kelinci)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+
 A RabbitMQ client for Go that reconnects, re-declares its topology, waits for
 the broker to confirm what it publishes, and stops when you tell it to.
 
@@ -14,6 +19,20 @@ The root module depends on exactly one thing, `amqp091-go`. The shared
 vocabulary lives in [`kelinci/core`](core), which imports nothing outside the
 standard library — that is what lets a second transport exist without
 depending on the first.
+
+## Versions
+
+| Line | Status | For |
+| --- | --- | --- |
+| **v0.6.x** | current | New work. Streams, confirms, graceful shutdown, bounded dispatch. Breaking — see [MIGRATION.md](MIGRATION.md). |
+| **v0.5.1** | maintenance | Existing v0.5.x users who cannot take the break yet. Identical exported API to v0.5.0. |
+
+**If you are on v0.5.0 or earlier, upgrade.** [v0.5.1](https://github.com/gsoultan/kelinci/releases/tag/v0.5.1)
+is a drop-in that fixes three defects that bite in production, one of them a
+credential-handling bug: an unescaped password containing `@` sent the client
+to a host taken from the middle of the password, and offered it your broker
+credentials. It also fixes a `queue.Declare` call that could spin a CPU core
+forever, and a channel leak that walked connections into `channel_max`.
 
 ## Quick start
 
@@ -207,8 +226,39 @@ shutdown, and stream offset resumption.
 See [MIGRATION.md](MIGRATION.md). v0.6 is a breaking release; the compiler will
 find everything.
 
+If you are not ready for it, [v0.5.1](https://github.com/gsoultan/kelinci/releases/tag/v0.5.1)
+carries the correctness and credential fixes with no API change at all.
+
 ## Examples
 
 - [`example/`](example) — classic queue, with signal handling and graceful shutdown
 - [`example/amqp-stream/`](example/amqp-stream) — a stream over AMQP, with an offset store
 - [`stream/example/`](stream/example) — the native stream protocol
+
+## Contributing
+
+Bug reports and pull requests are welcome. Two things make review easy:
+
+- every fix ships with a test that fails before it and passes after, and
+- the commit message names the root cause in a sentence.
+
+`go test -race ./...` needs no broker. The integration suite does; see
+[Testing](#testing).
+
+## License
+
+Copyright 2022-2026 Gembit Soultan Shirazi &lt;gembit.soultan@gmail.com&gt;
+
+Licensed under the Apache License, Version 2.0. You may obtain a copy of the
+License in [LICENSE](LICENSE) or at
+<http://www.apache.org/licenses/LICENSE-2.0>.
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+License for the specific language governing permissions and limitations under
+the License.
+
+Every source file carries an [SPDX](https://spdx.dev) identifier
+(`SPDX-License-Identifier: Apache-2.0`) rather than the full boilerplate, so
+the licence is machine-readable without burying the package documentation.

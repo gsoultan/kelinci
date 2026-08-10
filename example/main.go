@@ -1,3 +1,6 @@
+// Copyright 2022-2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
 // Command example publishes to and consumes from a classic queue.
 //
 // It shows the parts that are easy to leave out and expensive to miss:

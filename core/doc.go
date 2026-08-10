@@ -1,3 +1,6 @@
+// Copyright 2022-2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
 // Package core is the vocabulary every kelinci transport speaks: messages,
 // handlers, offsets, retry schedules and errors.
 //

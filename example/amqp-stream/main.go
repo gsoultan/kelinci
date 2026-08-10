@@ -1,3 +1,6 @@
+// Copyright 2022-2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
 // Command stream consumes a RabbitMQ stream over AMQP 0.9.1.
 //
 // This is the path that needs no plugin and no extra dependency: a stream is
