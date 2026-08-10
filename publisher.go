@@ -49,9 +49,10 @@ func WithPublisherLogger(l *slog.Logger) PublisherOption {
 
 // pending is one publish waiting for its confirmation.
 type pending struct {
-	done chan struct{}
-	err  error
-	once sync.Once
+	done  chan struct{}
+	msgID string
+	err   error
+	once  sync.Once
 }
 
 func (p *pending) resolve(err error) {
@@ -76,7 +77,6 @@ type Publisher struct {
 	gen     uint64
 	nextTag uint64
 	pending map[uint64]*pending
-	byMsgID map[string]uint64
 	closed  bool
 
 	msgSeq atomic.Uint64
@@ -97,7 +97,6 @@ func NewPublisher(conn *Connection, opts ...PublisherOption) (*Publisher, error)
 		conn:    conn,
 		opts:    o,
 		pending: make(map[uint64]*pending),
-		byMsgID: make(map[string]uint64),
 	}, nil
 }
 
@@ -137,7 +136,7 @@ func (p *Publisher) Publish(ctx context.Context, exchange, key string, m *Messag
 	if waiter == nil {
 		return nil
 	}
-	defer p.forget(tag, pub.MessageId)
+	defer p.forget(tag)
 
 	select {
 	case <-waiter.done:
@@ -172,11 +171,8 @@ func (p *Publisher) send(ctx context.Context, exchange, key string, pub amqp091.
 	if p.opts.confirms {
 		p.nextTag++
 		tag = p.nextTag
-		waiter = &pending{done: make(chan struct{})}
+		waiter = &pending{done: make(chan struct{}), msgID: pub.MessageId}
 		p.pending[tag] = waiter
-		if pub.MessageId != "" {
-			p.byMsgID[pub.MessageId] = tag
-		}
 	}
 
 	// immediate is gone: RabbitMQ dropped support in 3.0 and answers
@@ -185,7 +181,6 @@ func (p *Publisher) send(ctx context.Context, exchange, key string, pub amqp091.
 	if err := ch.PublishWithContext(ctx, exchange, key, p.opts.mandatory, false, pub); err != nil {
 		if waiter != nil {
 			delete(p.pending, tag)
-			delete(p.byMsgID, pub.MessageId)
 		}
 		return 0, nil, fmt.Errorf("kelinci: publishing to %q: %w", exchange, err)
 	}
@@ -219,10 +214,10 @@ func (p *Publisher) channelLocked() (*amqp091.Channel, error) {
 			_ = ch.Close()
 			return nil, fmt.Errorf("kelinci: enabling publisher confirms: %w", err)
 		}
-		go p.drainConfirms(ch.NotifyPublish(make(chan amqp091.Confirmation, 128)))
-	}
-	if p.opts.mandatory {
-		go p.drainReturns(ch.NotifyReturn(make(chan amqp091.Return, 32)))
+		go p.drain(
+			ch.NotifyPublish(make(chan amqp091.Confirmation, 128)),
+			ch.NotifyReturn(make(chan amqp091.Return, 32)),
+		)
 	}
 
 	p.ch = ch
@@ -231,64 +226,90 @@ func (p *Publisher) channelLocked() (*amqp091.Channel, error) {
 	return ch, nil
 }
 
-// drainConfirms resolves waiters as the broker answers. It exits when the
-// channel it belongs to closes.
-func (p *Publisher) drainConfirms(confirms <-chan amqp091.Confirmation) {
-	for c := range confirms {
-		var err error
-		if !c.Ack {
-			err = ErrNacked
+// drain resolves waiters as the broker answers, reading confirmations and
+// returns in one goroutine.
+//
+// They were two goroutines, and that was a race with a wrong answer at the end
+// of it. An unroutable mandatory publish gets a basic.return followed by a
+// basic.ack: two frames, two Go channels. Whichever goroutine was scheduled
+// first decided the result, so the same publish reported ErrUnroutable or nil
+// depending on the day.
+//
+// One goroutine fixes it because of an ordering that does hold: amqp091 writes
+// both frames from its single reader, return before ack. So by the time a
+// confirmation is readable here, its return — if there was one — is already
+// sitting in the returns buffer, and draining that buffer first is enough.
+func (p *Publisher) drain(confirms <-chan amqp091.Confirmation, returns <-chan amqp091.Return) {
+	returned := make(map[string]string)
+
+	takeReturns := func() {
+		for {
+			select {
+			case r, ok := <-returns:
+				if !ok {
+					returns = nil // a nil channel never fires; default wins
+					return
+				}
+				if r.MessageId == "" {
+					// Nothing to match it to. Publish fills in an id when
+					// mandatory is set, so this is someone else's message or a
+					// caller who set mandatory without confirms.
+					p.opts.log.Warn("kelinci: message returned but not matched",
+						"exchange", r.Exchange, "routing_key", r.RoutingKey,
+						"reply_code", r.ReplyCode, "reply_text", r.ReplyText)
+					continue
+				}
+				returned[r.MessageId] = fmt.Sprintf("%s (%d) exchange=%q key=%q",
+					r.ReplyText, r.ReplyCode, r.Exchange, r.RoutingKey)
+			default:
+				return
+			}
 		}
+	}
+
+	for c := range confirms {
+		takeReturns()
 
 		p.mu.Lock()
 		w := p.pending[c.DeliveryTag]
 		delete(p.pending, c.DeliveryTag)
 		p.mu.Unlock()
 
-		if w != nil {
-			w.resolve(err)
-		}
-	}
-}
-
-// drainReturns reports messages the broker could not route.
-//
-// A return arrives before the confirmation for the same message, and confirms
-// carry a delivery tag while returns do not — so they are matched by message
-// id, which Publish fills in when mandatory is set and the caller left it
-// empty.
-func (p *Publisher) drainReturns(returns <-chan amqp091.Return) {
-	for r := range returns {
-		p.mu.Lock()
-		tag, ok := p.byMsgID[r.MessageId]
-		var w *pending
-		if ok {
-			w = p.pending[tag]
-			delete(p.pending, tag)
-			delete(p.byMsgID, r.MessageId)
-		}
-		p.mu.Unlock()
-
 		if w == nil {
-			p.opts.log.Warn("kelinci: message returned but not matched",
-				"exchange", r.Exchange, "routing_key", r.RoutingKey,
-				"reply_code", r.ReplyCode, "reply_text", r.ReplyText)
 			continue
 		}
 
-		w.resolve(fmt.Errorf("%w: %s (%d) exchange=%q key=%q",
-			ErrUnroutable, r.ReplyText, r.ReplyCode, r.Exchange, r.RoutingKey))
+		reason, wasReturned := "", false
+		if w.msgID != "" {
+			reason, wasReturned = returned[w.msgID]
+			delete(returned, w.msgID)
+		}
+
+		switch {
+		case wasReturned:
+			// The broker acks a returned message too, so the return has to be
+			// checked first or every unroutable publish reports success.
+			w.resolve(fmt.Errorf("%w: %s", ErrUnroutable, reason))
+		case !c.Ack:
+			w.resolve(ErrNacked)
+		default:
+			w.resolve(nil)
+		}
 	}
+
+	p.failPending(ErrConnectionClosed)
 }
 
-func (p *Publisher) forget(tag uint64, msgID string) {
+func (p *Publisher) failPending(err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.failPendingLocked(err)
+}
 
+func (p *Publisher) forget(tag uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	delete(p.pending, tag)
-	if msgID != "" {
-		delete(p.byMsgID, msgID)
-	}
 }
 
 func (p *Publisher) failPendingLocked(err error) {
@@ -296,7 +317,6 @@ func (p *Publisher) failPendingLocked(err error) {
 		w.resolve(err)
 		delete(p.pending, tag)
 	}
-	clear(p.byMsgID)
 }
 
 func (p *Publisher) newMessageID() string {

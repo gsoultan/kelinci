@@ -6,8 +6,11 @@ package kelinci
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/rabbitmq/amqp091-go"
 )
 
 func TestNewPublisherNeedsAConnection(t *testing.T) {
@@ -84,10 +87,9 @@ func TestPendingPublishesFailWhenTheChannelGoesAway(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	waiter := &pending{done: make(chan struct{})}
+	waiter := &pending{done: make(chan struct{}), msgID: "msg-1"}
 	p.mu.Lock()
 	p.pending[1] = waiter
-	p.byMsgID["msg-1"] = 1
 	p.mu.Unlock()
 
 	if err := p.Close(); err != nil {
@@ -105,8 +107,8 @@ func TestPendingPublishesFailWhenTheChannelGoesAway(t *testing.T) {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.pending) != 0 || len(p.byMsgID) != 0 {
-		t.Fatalf("bookkeeping leaked: pending=%d byMsgID=%d", len(p.pending), len(p.byMsgID))
+	if len(p.pending) != 0 {
+		t.Fatalf("bookkeeping leaked: %d pending", len(p.pending))
 	}
 }
 
@@ -150,22 +152,146 @@ func TestGeneratedMessageIDsAreUnique(t *testing.T) {
 	}
 }
 
-func TestForgetClearsBothIndexes(t *testing.T) {
+func TestForgetDropsThePendingEntry(t *testing.T) {
 	p, err := NewPublisher(testConn())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	p.mu.Lock()
-	p.pending[7] = &pending{done: make(chan struct{})}
-	p.byMsgID["msg-7"] = 7
+	p.pending[7] = &pending{done: make(chan struct{}), msgID: "msg-7"}
 	p.mu.Unlock()
 
-	p.forget(7, "msg-7")
+	p.forget(7)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.pending) != 0 || len(p.byMsgID) != 0 {
-		t.Fatalf("forget left state behind: pending=%v byMsgID=%v", p.pending, p.byMsgID)
+	if len(p.pending) != 0 {
+		t.Fatalf("forget left state behind: %v", p.pending)
+	}
+}
+
+// The bug CI caught. An unroutable mandatory publish gets a basic.return and
+// then a basic.ack. While those were handled by two goroutines, whichever ran
+// first decided the answer, so the same publish reported ErrUnroutable or nil
+// depending on scheduling — it passed one CI run and failed the next.
+//
+// Feeding drain the frames in the order the broker sends them pins the rule:
+// the return has to win, even though the ack says Ack=true.
+func TestAReturnedMessageBeatsItsAcknowledgement(t *testing.T) {
+	p, err := NewPublisher(testConn())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waiter := &pending{done: make(chan struct{}), msgID: "msg-1"}
+	p.mu.Lock()
+	p.pending[1] = waiter
+	p.mu.Unlock()
+
+	confirms := make(chan amqp091.Confirmation, 1)
+	returns := make(chan amqp091.Return, 1)
+
+	// Broker order: return first, then the ack for the same message.
+	returns <- amqp091.Return{
+		MessageId: "msg-1", ReplyCode: 312, ReplyText: "NO_ROUTE",
+		Exchange: "events", RoutingKey: "nothing.bound",
+	}
+	confirms <- amqp091.Confirmation{DeliveryTag: 1, Ack: true}
+	close(confirms)
+	close(returns)
+
+	p.drain(confirms, returns)
+
+	select {
+	case <-waiter.done:
+	default:
+		t.Fatal("drain did not resolve the waiter")
+	}
+	if !errors.Is(waiter.err, ErrUnroutable) {
+		t.Fatalf("err = %v, want ErrUnroutable; the ack was allowed to win", waiter.err)
+	}
+	if !strings.Contains(waiter.err.Error(), "NO_ROUTE") {
+		t.Errorf("error dropped the broker's reason: %v", waiter.err)
+	}
+}
+
+// A routable publish must still come back clean.
+func TestAPlainAcknowledgementResolvesWithNoError(t *testing.T) {
+	p, err := NewPublisher(testConn())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waiter := &pending{done: make(chan struct{}), msgID: "msg-2"}
+	p.mu.Lock()
+	p.pending[1] = waiter
+	p.mu.Unlock()
+
+	confirms := make(chan amqp091.Confirmation, 2)
+	returns := make(chan amqp091.Return)
+	confirms <- amqp091.Confirmation{DeliveryTag: 1, Ack: true}
+	close(confirms)
+	close(returns)
+
+	p.drain(confirms, returns)
+
+	if waiter.err != nil {
+		t.Fatalf("err = %v, want nil", waiter.err)
+	}
+}
+
+// A nack is the broker refusing the message outright.
+func TestANackResolvesWithErrNacked(t *testing.T) {
+	p, err := NewPublisher(testConn())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waiter := &pending{done: make(chan struct{}), msgID: "msg-3"}
+	p.mu.Lock()
+	p.pending[1] = waiter
+	p.mu.Unlock()
+
+	confirms := make(chan amqp091.Confirmation, 1)
+	returns := make(chan amqp091.Return)
+	confirms <- amqp091.Confirmation{DeliveryTag: 1, Ack: false}
+	close(confirms)
+	close(returns)
+
+	p.drain(confirms, returns)
+
+	if !errors.Is(waiter.err, ErrNacked) {
+		t.Fatalf("err = %v, want ErrNacked", waiter.err)
+	}
+}
+
+// When the channel goes away, anything still waiting is never getting an
+// answer; leaving those callers blocked deadlocks the service.
+func TestDrainFailsWhatIsLeftWhenTheChannelCloses(t *testing.T) {
+	p, err := NewPublisher(testConn())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waiter := &pending{done: make(chan struct{}), msgID: "msg-4"}
+	p.mu.Lock()
+	p.pending[9] = waiter
+	p.mu.Unlock()
+
+	confirms := make(chan amqp091.Confirmation)
+	returns := make(chan amqp091.Return)
+	close(confirms)
+	close(returns)
+
+	p.drain(confirms, returns)
+
+	select {
+	case <-waiter.done:
+		if !errors.Is(waiter.err, ErrConnectionClosed) {
+			t.Fatalf("err = %v, want ErrConnectionClosed", waiter.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a pending publish was left waiting forever")
 	}
 }
