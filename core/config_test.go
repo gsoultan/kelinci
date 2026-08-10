@@ -1,6 +1,10 @@
-package kelinci
+// Copyright 2022-2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
+package core
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/rabbitmq/amqp091-go"
@@ -98,7 +102,7 @@ func TestGetUriSurvivesEveryPartRoundTrip(t *testing.T) {
 	}
 }
 
-// SafeUri goes into logs and dial errors, so it has to stay both redacted and
+// SafeUri goes into logs and dial errors, so it has to stay both Redacted and
 // readable: a uri that no longer parses is no use for diagnosing a failure.
 func TestSafeUriIsRedactedAndStillParseable(t *testing.T) {
 	cfg := Config{
@@ -108,9 +112,8 @@ func TestSafeUriIsRedactedAndStillParseable(t *testing.T) {
 
 	safe := cfg.SafeUri()
 
-	leaks := []string{"p@ss/w0rd", "p%40ss%2Fw0rd", "w0rd"}
-	for _, leak := range leaks {
-		if contains(safe, leak) {
+	for _, leak := range []string{"p@ss/w0rd", "p%40ss%2Fw0rd", "w0rd"} {
+		if strings.Contains(safe, leak) {
 			t.Fatalf("SafeUri leaked the password as %q: %s", leak, safe)
 		}
 	}

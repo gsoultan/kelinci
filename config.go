@@ -1,128 +1,48 @@
+// Copyright 2022-2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
 package kelinci
 
 import (
-	"net"
-	"strconv"
+	"math"
 
+	"github.com/gsoultan/kelinci/core"
 	"github.com/rabbitmq/amqp091-go"
 )
 
-// defaultPort is used when neither Port nor Host carries one.
-const defaultPort = 5672
-
-// redacted stands in for the password in SafeUri.
+// dialConfig carries the settings that do not belong in a URI.
 //
-// It is deliberately alphanumeric: userinfo escaping turns "***" into
-// "%2A%2A%2A", which is still redacted but reads as corruption in a log.
-const redacted = "REDACTED"
-
-type Config struct {
-	Host     string
-	Port     string
-	UserName string
-	Password string
-	VHost    string
-}
-
-// uri assembles the dial target.
-//
-// The parts used to be interpolated into a format string, which had three
-// consequences. A password containing '@' moved the host boundary, so the
-// client dialled a host taken from the middle of the password and offered it
-// the credentials — silently, with no error, which is how credentials leave a
-// network they were meant to stay on. A password containing '%', or a vhost
-// containing a space, produced a URI the parser rejected outright. And Port
-// was never interpolated at all, so SetPort was a no-op and every connection
-// went to 5672.
-//
-// amqp091.URI escapes each part separately, which is the fix.
-//
-// Host may carry its own port ("broker:5673"), which is how the missing Port
-// was worked around in practice; that keeps working, with Port winning when
-// both are set.
-func (c *Config) uri() amqp091.URI {
-	host, port := c.Host, defaultPort
-
-	if h, p, err := net.SplitHostPort(c.Host); err == nil {
-		if n, convErr := strconv.Atoi(p); convErr == nil {
-			host, port = h, n
-		}
-	}
-	if n, err := strconv.Atoi(c.Port); err == nil && n > 0 {
-		port = n
+// The heartbeat is defaulted here on purpose. amqp091.Dial substitutes ten
+// seconds when none is given, but DialConfig passes the value straight into
+// tuning, so a zero would negotiate heartbeats *off* — and a connection to a
+// machine that vanished would then sit there looking healthy indefinitely.
+func dialConfig(c core.Config) amqp091.Config {
+	heartbeat := c.Heartbeat
+	if heartbeat <= 0 {
+		heartbeat = core.DefaultHeartbeat
 	}
 
-	return amqp091.URI{
-		Scheme:   "amqp",
-		Host:     host,
-		Port:     port,
-		Username: c.UserName,
-		Password: c.Password,
-		Vhost:    c.VHost,
+	// The wire field is 16 bits; clamping keeps an over-large setting from
+	// wrapping round to a tiny channel limit.
+	channelMax := c.ChannelMax
+	if channelMax < 0 {
+		channelMax = 0
 	}
-}
+	if channelMax > math.MaxUint16 {
+		channelMax = math.MaxUint16
+	}
 
-func (c *Config) GetUri() string {
-	return c.uri().String()
-}
-
-// SafeUri is GetUri with the password redacted, for logs and error messages.
-//
-// GetUri embeds the broker password, and it was interpolated straight into the
-// dial error — so a connection failure wrote the credentials to the log.
-func (c *Config) SafeUri() string {
-	u := c.uri()
-	u.Password = redacted
-	return u.String()
-}
-
-// ConfigBuilder Builder Object for Config
-type ConfigBuilder struct {
-	host     string
-	port     string
-	userName string
-	password string
-	vHost    string
-}
-
-// NewConfigBuilder Constructor for ConfigBuilder
-func NewConfigBuilder() *ConfigBuilder {
-	o := new(ConfigBuilder)
-	return o
-}
-
-// Build Method which creates Config
-func (c *ConfigBuilder) Build() *Config {
-	o := new(Config)
-	o.Host = c.host
-	o.Port = c.port
-	o.Password = c.password
-	o.UserName = c.userName
-	o.VHost = c.vHost
-	return o
-}
-
-// SetHost Setter method for the field host of type string in the object ConfigBuilder
-func (c *ConfigBuilder) SetHost(host string) {
-	c.host = host
-}
-
-// SetPort Setter method for the field port of type string in the object ConfigBuilder
-func (c *ConfigBuilder) SetPort(port string) {
-	c.port = port
-}
-
-// SetUserName Setter method for the field userName of type string in the object ConfigBuilder
-func (c *ConfigBuilder) SetUserName(userName string) {
-	c.userName = userName
-}
-
-// SetPassword Setter method for the field password of type string in the object ConfigBuilder
-func (c *ConfigBuilder) SetPassword(password string) {
-	c.password = password
-}
-
-// SetVHost Setter method for the field vHost of type string in the object ConfigBuilder
-func (c *ConfigBuilder) SetVHost(vHost string) {
-	c.vHost = vHost
+	cfg := amqp091.Config{
+		Heartbeat:  heartbeat,
+		ChannelMax: uint16(channelMax),
+		Properties: amqp091.Table{},
+		Locale:     "en_US",
+	}
+	if c.TLS {
+		cfg.TLSClientConfig = c.TLSConfig
+	}
+	if c.ConnectionName != "" {
+		cfg.Properties["connection_name"] = c.ConnectionName
+	}
+	return cfg
 }

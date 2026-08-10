@@ -1,0 +1,57 @@
+# errcheck alone would have caught three of the bugs this library shipped:
+# the discarded channel error in queue.Declare that spun a core, the unclosed
+# channels in every topology method, and the swallowed Declare error in the
+# exchange constructors. It is the point of this file.
+version: "2"
+
+run:
+  timeout: 5m
+  build-tags:
+    - integration
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - misspell
+    - revive
+    - bodyclose
+    - contextcheck
+    - errorlint
+    - noctx
+
+  settings:
+    errcheck:
+      check-type-assertions: true
+      # check-blank stays off. `_ = ch.Close()` is how Go spells "ignored on
+      # purpose", and every one of them here is a deliberate, reviewed choice:
+      # a close on a path that is already returning an error, or a cancel whose
+      # failure means the thing was already gone. Flagging them only pushes
+      # people towards //nolint, which is worse.
+      check-blank: false
+    revive:
+      rules:
+        - name: exported
+          disabled: false
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+
+  exclusions:
+    rules:
+      # Tests reach into unexported state on purpose: that is where the
+      # concurrency and offset behaviour actually lives.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - revive
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
