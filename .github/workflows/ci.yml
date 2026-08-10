@@ -65,6 +65,15 @@ jobs:
     services:
       rabbitmq:
         image: rabbitmq:4-management
+        env:
+          # The stream protocol is Kafka-like: after the bootstrap connection
+          # the broker returns metadata naming the node that hosts the stream
+          # leader, and the client reconnects to *that*. Inside a container
+          # that name is the container id, which the runner cannot resolve —
+          # the client logs "Can't lookup the DNS for <id>" and then reads and
+          # writes nothing. AMQP is unaffected, which is why only the native
+          # stream tests failed.
+          RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbitmq_stream advertised_host localhost"
         ports:
           - 5672:5672
           - 5552:5552

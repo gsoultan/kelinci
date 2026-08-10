@@ -97,8 +97,22 @@ func (c *Consumer) Consume(ctx context.Context, h core.Handler) error {
 		return errors.New("kelinci/stream: consume needs a handler")
 	}
 
+	// Ask the broker where this consumer got to, before deciding where to
+	// start. Only a named consumer that was not given an explicit start has
+	// anything to resume from.
+	var (
+		stored    uint64
+		hasStored bool
+	)
+	if c.opts.name != "" && !c.opts.startSet {
+		var err error
+		if stored, hasStored, err = c.env.StoredOffset(c.opts.name, c.stream); err != nil {
+			return err
+		}
+	}
+
 	consumerOpts := rstream.NewConsumerOptions().
-		SetOffset(c.offsetSpec()).
+		SetOffset(c.offsetSpec(stored, hasStored)).
 		SetCRCCheck(c.opts.crcCheck).
 		SetClientProvidedName("kelinci-" + c.stream)
 
@@ -165,14 +179,27 @@ func (c *Consumer) Consume(ctx context.Context, h core.Handler) error {
 	}
 }
 
-// offsetSpec decides where reading starts.
-func (c *Consumer) offsetSpec() rstream.OffsetSpecification {
+// offsetSpec decides where reading starts, given whatever the broker has
+// recorded for this consumer.
+//
+// It takes the stored offset rather than fetching it so that the decision
+// stays testable without a broker; Consume does the query.
+func (c *Consumer) offsetSpec(stored uint64, hasStored bool) rstream.OffsetSpecification {
 	spec := rstream.OffsetSpecification{}
 
-	// A named consumer that was not told otherwise resumes from the broker's
-	// stored offset — that is the reason to name it.
-	if c.opts.name != "" && !c.opts.startSet {
-		return spec.LastConsumed()
+	// A named consumer that was not told otherwise resumes after its stored
+	// offset — that is the reason to name it.
+	//
+	// LastConsumed() would do this in one call, but the client deprecated it
+	// for being misleadingly named, and doing it explicitly makes the "+1"
+	// visible: the offset is stored after the handler succeeds, so it is the
+	// last message *handled* and reading resumes after it. That is the same
+	// rule the AMQP path follows, which is worth keeping identical.
+	//
+	// With nothing stored there is nothing to resume from, so the configured
+	// start applies.
+	if c.opts.name != "" && !c.opts.startSet && hasStored {
+		return spec.Offset(clampToInt64(stored + 1))
 	}
 
 	switch c.opts.startAt.Kind() {

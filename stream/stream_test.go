@@ -103,14 +103,28 @@ func TestToStreamMessageOmitsEmptyProperties(t *testing.T) {
 // consumer that was not told otherwise must resume rather than start over.
 func TestOffsetSpecResolution(t *testing.T) {
 	tests := []struct {
-		name string
-		opts consumerOptions
-		want string
+		name      string
+		opts      consumerOptions
+		stored    uint64
+		hasStored bool
+		want      string
 	}{
 		{
-			name: "named consumer resumes from the broker",
-			opts: consumerOptions{name: "reader", startAt: core.OffsetNext()},
-			want: "last consumed",
+			// The offset is stored after the handler succeeds, so it is the
+			// last message handled and reading resumes after it — the same
+			// rule the AMQP path follows.
+			name:      "named consumer resumes after its stored offset",
+			opts:      consumerOptions{name: "reader", startAt: core.OffsetNext()},
+			stored:    41,
+			hasStored: true,
+			want:      "offset, value: 42",
+		},
+		{
+			// Nothing stored yet: there is nothing to resume from, so the
+			// configured start applies.
+			name: "named consumer with nothing stored uses its start offset",
+			opts: consumerOptions{name: "reader", startAt: core.OffsetFirst()},
+			want: "first",
 		},
 		{
 			name: "an explicit start beats resuming",
@@ -142,7 +156,7 @@ func TestOffsetSpecResolution(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &Consumer{stream: "events", opts: tc.opts}
-			if got := c.offsetSpec().String(); got != tc.want {
+			if got := c.offsetSpec(tc.stored, tc.hasStored).String(); got != tc.want {
 				t.Fatalf("offsetSpec = %q, want %q", got, tc.want)
 			}
 		})
@@ -154,7 +168,7 @@ func TestOffsetSpecTimestampIsMilliseconds(t *testing.T) {
 	c := &Consumer{opts: consumerOptions{startAt: core.OffsetSince(ts), startSet: true}}
 
 	want := "time-stamp, value: " + strconv.FormatInt(ts.UnixMilli(), 10)
-	if got := c.offsetSpec().String(); got != want {
+	if got := c.offsetSpec(0, false).String(); got != want {
 		t.Fatalf("offsetSpec = %q, want %q", got, want)
 	}
 }
