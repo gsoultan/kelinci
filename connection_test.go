@@ -109,7 +109,7 @@ func TestDialErrorDoesNotLeakThePassword(t *testing.T) {
 	if contains(err.Error(), "s3cret") {
 		t.Fatalf("the password reached the error message: %s", err)
 	}
-	if !contains(err.Error(), "***") {
+	if !contains(err.Error(), redacted) {
 		t.Fatalf("expected a redacted uri, got: %s", err)
 	}
 }

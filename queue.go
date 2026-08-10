@@ -61,9 +61,26 @@ func (q *queue) SetExclusive(exclusive bool) {
 	q.exclusive = exclusive
 }
 
+// Declare declares the queue.
+//
+// The channel error was discarded here, alone among the topology methods —
+// Bind and Exchange.Declare were both guarded. Channel() returns nil after a
+// drop, because Close sets conn to nil, and amqp091 reaches the nil receiver
+// inside Channel.IsClosed, where the atomic load spins: no panic, no error,
+// no log, just a goroutine burning a core until the process is killed.
+//
+// The channel is also closed now. All three topology methods opened one and
+// left it open, and the broker caps a connection at channel_max (2047 by
+// default) before killing it.
 func (q *queue) Declare(name string) (amqp091.Queue, error) {
 	q.name = name
-	channel, _ := q.con.Channel()
+
+	channel, err := q.con.Channel()
+	if err != nil {
+		return amqp091.Queue{}, err
+	}
+	defer func() { _ = channel.Close() }()
+
 	return channel.QueueDeclare(q.name, q.durable, q.autoDelete, q.exclusive, q.noWait, q.args)
 }
 
@@ -124,6 +141,7 @@ func (q *queue) Bind(name string, key string, exchange string) (err error) {
 	if channel, err = q.con.Channel(); err != nil {
 		return err
 	}
+	defer func() { _ = channel.Close() }()
 
 	return channel.QueueBind(q.name, q.key, q.exchange, q.noWait, q.args)
 }
