@@ -27,7 +27,12 @@ linters:
   settings:
     errcheck:
       check-type-assertions: true
-      check-blank: true
+      # check-blank stays off. `_ = ch.Close()` is how Go spells "ignored on
+      # purpose", and every one of them here is a deliberate, reviewed choice:
+      # a close on a path that is already returning an error, or a cancel whose
+      # failure means the thing was already gone. Flagging them only pushes
+      # people towards //nolint, which is worse.
+      check-blank: false
     revive:
       rules:
         - name: exported

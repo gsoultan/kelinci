@@ -134,17 +134,35 @@ func TestMiddlewareComposesFromOutsideThePackage(t *testing.T) {
 	}
 }
 
+// These only compile if the aliases are the *same* types rather than merely
+// similar ones — a wrapper type would be rejected at every call below. Passing
+// through parameters rather than annotated variables keeps the assertion out
+// of reach of "this type declaration is redundant", which is a lint that would
+// fire here exactly when the aliases are working.
+func acceptsCoreMessage(*core.Message)        {}
+func acceptsKelinciMessage(*kelinci.Message)  {}
+func acceptsCoreHandler(core.Handler)         {}
+func acceptsKelinciHandler(kelinci.Handler)   {}
+func acceptsCoreOffset(core.StreamOffset)     {}
+func acceptsKelinciConfig(kelinci.Config)     {}
+func acceptsCoreOffsetStore(core.OffsetStore) {}
+func acceptsKelinciStore(kelinci.OffsetStore) {}
+
 // The aliases have to be the same types, or a handler written against
 // kelinci.Message would not satisfy a kelinci/stream consumer.
 func TestTheAliasesAreTheSameTypesAsCore(t *testing.T) {
-	var (
-		m  *kelinci.Message = core.NewMessage([]byte("x"))
-		h  kelinci.Handler  = core.HandlerFunc(func(context.Context, *core.Message) error { return nil })
-		ch core.Handler     = kelinci.HandlerFunc(func(context.Context, *kelinci.Message) error { return nil })
-	)
-	if m == nil || h == nil || ch == nil {
-		t.Fatal("unreachable; this test is about whether it compiles")
-	}
+	// Each line crosses the package boundary in one direction or the other.
+	acceptsCoreMessage(kelinci.NewMessage([]byte("x")))
+	acceptsKelinciMessage(core.NewMessage([]byte("x")))
+
+	acceptsCoreHandler(kelinci.HandlerFunc(func(context.Context, *kelinci.Message) error { return nil }))
+	acceptsKelinciHandler(core.HandlerFunc(func(context.Context, *core.Message) error { return nil }))
+
+	acceptsCoreOffset(kelinci.OffsetFirst())
+	acceptsKelinciConfig(core.Config{Host: "h", UserName: "u"})
+
+	acceptsCoreOffsetStore(kelinci.NewMemoryOffsetStore())
+	acceptsKelinciStore(core.NewMemoryOffsetStore())
 
 	// Sentinels must be identical values, or errors.Is fails across packages.
 	if !errors.Is(kelinci.ErrRequeue, core.ErrRequeue) {

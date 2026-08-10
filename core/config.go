@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	// DefaultPort is the AMQP listener; DefaultTLSPort is its amqps twin.
-	DefaultPort    = 5672
+	// DefaultPort is the AMQP listener.
+	DefaultPort = 5672
+	// DefaultTLSPort is the amqps listener.
 	DefaultTLSPort = 5671
 
 	// DefaultHeartbeat matches what amqp091.Dial would have used. It is
@@ -143,51 +144,66 @@ type ConfigBuilder struct {
 	cfg Config
 }
 
+// NewConfigBuilder returns a builder for a Config, with the vhost
+// defaulted to "/".
 func NewConfigBuilder() *ConfigBuilder {
 	return &ConfigBuilder{cfg: Config{VHost: "/"}}
 }
 
+// SetHost sets the broker host. It may carry a port ("broker:5673").
 func (b *ConfigBuilder) SetHost(host string) *ConfigBuilder {
 	b.cfg.Host = host
 	return b
 }
 
+// SetPort sets the broker port. It wins over one embedded in the host.
 func (b *ConfigBuilder) SetPort(port string) *ConfigBuilder {
 	b.cfg.Port = port
 	return b
 }
 
+// SetUserName sets the login user.
 func (b *ConfigBuilder) SetUserName(userName string) *ConfigBuilder {
 	b.cfg.UserName = userName
 	return b
 }
 
+// SetPassword sets the login password. It is escaped when the URI is built,
+// so any character is safe here.
 func (b *ConfigBuilder) SetPassword(password string) *ConfigBuilder {
 	b.cfg.Password = password
 	return b
 }
 
+// SetVHost sets the virtual host.
 func (b *ConfigBuilder) SetVHost(vHost string) *ConfigBuilder {
 	b.cfg.VHost = vHost
 	return b
 }
 
+// SetTLS dials amqps, defaulting the port to 5671. A nil tlsConfig means the
+// system roots.
 func (b *ConfigBuilder) SetTLS(enabled bool, tlsConfig *tls.Config) *ConfigBuilder {
 	b.cfg.TLS = enabled
 	b.cfg.TLSConfig = tlsConfig
 	return b
 }
 
+// SetHeartbeat bounds how long a dead peer goes unnoticed. Zero uses
+// DefaultHeartbeat.
 func (b *ConfigBuilder) SetHeartbeat(d time.Duration) *ConfigBuilder {
 	b.cfg.Heartbeat = d
 	return b
 }
 
+// SetChannelMax caps channels per connection. Zero lets the broker decide.
 func (b *ConfigBuilder) SetChannelMax(n int) *ConfigBuilder {
 	b.cfg.ChannelMax = n
 	return b
 }
 
+// SetConnectionName is reported to the broker as connection_name, and is what
+// the management UI lists.
 func (b *ConfigBuilder) SetConnectionName(name string) *ConfigBuilder {
 	b.cfg.ConnectionName = name
 	return b

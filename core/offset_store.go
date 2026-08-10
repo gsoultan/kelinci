@@ -37,10 +37,12 @@ type MemoryOffsetStore struct {
 	m  map[string]uint64
 }
 
+// NewMemoryOffsetStore returns an empty in-memory store.
 func NewMemoryOffsetStore() *MemoryOffsetStore {
 	return &MemoryOffsetStore{m: make(map[string]uint64)}
 }
 
+// Load returns the last checkpointed offset, and whether there was one.
 func (s *MemoryOffsetStore) Load(_ context.Context, stream, consumer string) (uint64, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -49,6 +51,7 @@ func (s *MemoryOffsetStore) Load(_ context.Context, stream, consumer string) (ui
 	return off, ok, nil
 }
 
+// Save records offset as the last message processed successfully.
 func (s *MemoryOffsetStore) Save(_ context.Context, stream, consumer string, offset uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

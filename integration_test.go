@@ -353,19 +353,24 @@ func TestStreamConsumerResumesFromItsCheckpoint(t *testing.T) {
 	}
 	defer func() { _ = pub.Close() }()
 
-	const total = 10
-	for i := range total {
-		pubCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		err := pub.Publish(pubCtx, "", streamName, NewMessage(fmt.Appendf(nil, "e%d", i)))
-		cancel()
-		if err != nil {
-			t.Fatal(err)
+	publish := func(from, count int) {
+		t.Helper()
+		for i := from; i < from+count; i++ {
+			pubCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			err := pub.Publish(pubCtx, "", streamName, NewMessage(fmt.Appendf(nil, "e%d", i)))
+			cancel()
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 
 	store := NewMemoryOffsetStore()
 
-	// First pass: read half the stream, then stop.
+	// readUpTo returns once it has seen limit messages, but it does not stop
+	// there: cancelling a consumer is asynchronous and the prefetch is already
+	// in flight, so it will usually drain whatever else the broker has sent.
+	// The assertions below must not depend on where it happens to stop.
 	readUpTo := func(limit int, start StreamOffset) []string {
 		t.Helper()
 
@@ -418,15 +423,28 @@ func TestStreamConsumerResumesFromItsCheckpoint(t *testing.T) {
 		return append([]string(nil), got...)
 	}
 
-	first := readUpTo(5, OffsetFirst())
+	// Drain everything that exists, so the checkpoint is known to be at the end
+	// of the stream whatever the prefetch did.
+	publish(0, 10)
+	first := readUpTo(10, OffsetFirst())
 	if first[0] != "e0" {
 		t.Fatalf("first pass started at %q, want e0", first[0])
 	}
 
-	// Second pass: the same consumer name, so it resumes from the checkpoint
-	// rather than replaying from the start.
+	// Now add messages the first pass could not have seen. A consumer that
+	// resumed from its checkpoint reads these; one that ignored it starts again
+	// at e0. Asking for the *new* messages is what makes this deterministic —
+	// the earlier version asked for one message after a partial read, and got
+	// nothing, because the first pass had already drained the stream and the
+	// checkpoint was correctly sitting at the end.
+	publish(10, 5)
+
 	second := readUpTo(1, OffsetFirst())
 	if second[0] == "e0" {
 		t.Fatal("the second pass replayed the stream from the beginning; the checkpoint was ignored")
+	}
+	if second[0] != "e10" {
+		t.Fatalf("second pass resumed at %q, want e10 — the first message published "+
+			"after the checkpoint", second[0])
 	}
 }
