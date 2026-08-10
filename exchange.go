@@ -105,6 +105,7 @@ func (e *exchange) Declare(name string, kind string) (err error) {
 	if channel, err = e.conn.Channel(); err != nil {
 		return err
 	}
+	defer func() { _ = channel.Close() }()
 
 	return channel.ExchangeDeclare(e.name, e.kind, e.durable, e.autoDelete, e.internal, e.noWait, e.args)
 }
