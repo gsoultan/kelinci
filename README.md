@@ -231,9 +231,14 @@ carries the correctness and credential fixes with no API change at all.
 
 ## Examples
 
-- [`example/`](example) — classic queue, with signal handling and graceful shutdown
-- [`example/amqp-stream/`](example/amqp-stream) — a stream over AMQP, with an offset store
-- [`stream/example/`](stream/example) — the native stream protocol
+- [`example/queue/`](example/queue) — classic queue, with signal handling and graceful shutdown
+- [`example/stream-over-amqp/`](example/stream-over-amqp) — a stream read over AMQP 0.9.1, with an offset store
+- [`stream/example/`](stream/example) — the same idea over the native stream protocol
+
+The first two live in the root module and need no plugin. The third is inside
+`kelinci/stream`, which is where it has to be: importing the root package from
+that module would relink the whole AMQP transport into a binary that speaks
+only the stream protocol.
 
 ## Contributing
 

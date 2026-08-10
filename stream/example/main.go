@@ -4,7 +4,7 @@
 // Command native-stream reads and writes a stream over RabbitMQ's own stream
 // protocol.
 //
-// The difference from example/stream, which does the same thing over AMQP
+// The difference from example/stream-over-amqp, which does the same thing over AMQP
 // 0.9.1, is that the broker stores the consumer's offset. There is no
 // core.OffsetStore to run and nothing to lose on restart — naming the
 // consumer is enough.
